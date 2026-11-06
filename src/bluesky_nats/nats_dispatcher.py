@@ -38,7 +38,7 @@ class NATSDispatcher(Dispatcher):
         self._subscription = None
         self._task = None
         self._stop_loop_on_shutdown = False
-        self.closed = False
+        self._closed = False
 
         super().__init__()
 
@@ -147,24 +147,10 @@ class NATSDispatcher(Dispatcher):
             except Exception as e:  # noqa: BLE001
                 print(f"Error closing NATS connection: {e}")
 
-        self.closed = True
+        self._closed = True
         if self._stop_loop_on_shutdown and self._loop.is_running():
             self._loop.stop()
 
-
-if __name__ == "__main__":
-    # Example 1: Using context manager
-    async def async_main() -> None:  # noqa: D103
-        async with NATSDispatcher(subject="events.>") as dispatcher:
-            # Your code here
-            dispatcher.subscribe(print)
-            await asyncio.sleep(60)  # Run for 60 seconds as an example
-
-    asyncio.run(async_main())
-
-    # Example 2: Using start/stop methods
-    dispatcher = NATSDispatcher(subject="events.>")
-    try:
-        dispatcher.start()
-    finally:
-        asyncio.run(dispatcher.stop())
+    @property
+    def closed(self) -> bool:
+        return self._closed
