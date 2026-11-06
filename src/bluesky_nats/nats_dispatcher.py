@@ -32,7 +32,7 @@ class NATSDispatcher(Dispatcher):
         self._consumer_config = consumer_config
 
         self._deserializer = deserializer
-        self.loop = loop or asyncio.get_event_loop()
+        self._loop = loop or asyncio.get_event_loop()
         self._nc: Client | None = None
         self._js: JetStreamContext | None = None
         self._subscription = None
@@ -55,7 +55,7 @@ class NATSDispatcher(Dispatcher):
         """Async context setup."""
         await self.connect()
         await self._subscribe()
-        self._task = self.loop.create_task(self._poll())
+        self._task = self._loop.create_task(self._poll())
 
     async def connect(self) -> None:
         self._nc = Client()
@@ -84,7 +84,7 @@ class NATSDispatcher(Dispatcher):
                     name = msg.subject.split(".")[-1]
                     doc = self._deserializer(msg.data)
                     if name:
-                        self.loop.call_soon(self.process, DocumentNames[name], doc)
+                        self._loop.call_soon(self.process, DocumentNames[name], doc)
                     await msg.ack()
                 except Exception as e:  # noqa: BLE001
                     print(f"Error processing message: {e}")
@@ -106,15 +106,15 @@ class NATSDispatcher(Dispatcher):
             raise RuntimeError(msg)
         try:
             self._stop_loop_on_shutdown = True
-            setup_task = self.loop.create_task(self._setup())
-            self.loop.run_until_complete(setup_task)
-            self.loop.run_forever()
+            setup_task = self._loop.create_task(self._setup())
+            self._loop.run_until_complete(setup_task)
+            self._loop.run_forever()
         except Exception as exception:
             print(f"Unexpected error in START: {exception}")
-            self.loop.run_until_complete(self.stop())
+            self._loop.run_until_complete(self.stop())
             raise
         finally:
-            self.loop.close()
+            self._loop.close()
 
     async def stop(self) -> None:  # noqa: C901
         """Stop the loop and close the connection gracefully."""
@@ -148,8 +148,8 @@ class NATSDispatcher(Dispatcher):
                 print(f"Error closing NATS connection: {e}")
 
         self.closed = True
-        if self._stop_loop_on_shutdown and self.loop.is_running():
-            self.loop.stop()
+        if self._stop_loop_on_shutdown and self._loop.is_running():
+            self._loop.stop()
 
 
 if __name__ == "__main__":
