@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any
 
 from bluesky.run_engine import Dispatcher
 from event_model import DocumentNames
@@ -9,6 +9,12 @@ from nats.aio.client import Client
 from nats.aio.msg import Msg
 from nats.js.api import AckPolicy, ConsumerConfig
 from ormsgpack import unpackb
+
+
+try:
+    from typing import override  # type: ignore[attr-defined]  # ty: ignore[unresolved-import]
+except ImportError:
+    from typing_extensions import override
 
 
 if TYPE_CHECKING:

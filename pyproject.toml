@@ -27,6 +27,7 @@ dependencies = [
     "bluesky>=1.15.1",
     "nats-py>=2.15.0",
     "ormsgpack>=1.12.0",
+    "typing-extensions>=4.4.0; python_version < '3.12'",
 ]
 
 [project.urls]
