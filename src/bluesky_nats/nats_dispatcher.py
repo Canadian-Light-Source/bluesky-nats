@@ -222,21 +222,6 @@ class NATSDurableDispatcher(NATSDispatcher):
         self._ack_sync = ack_sync
 
     @override
-    async def _subscribe(self) -> None:
-        if self._js is None:
-            msg = "Not connected; call connect() first"
-            raise RuntimeError(msg)
-        if not self._consumer_config or not self._consumer_config.durable_name:
-            # this should never happen because we enforce a durable_name in the constructor
-            raise RuntimeError
-        self._subscription = await self._js.subscribe(
-            subject=self._subject,
-            stream=self._stream_name,
-            durable=self._consumer_config.durable_name,
-            config=self._consumer_config,
-        )
-
-    @override
     async def _handle_message(self, msg: Msg) -> None:
         try:
             name = msg.subject.split(".")[-1]
