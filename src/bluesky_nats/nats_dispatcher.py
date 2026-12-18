@@ -12,7 +12,7 @@ from ormsgpack import unpackb
 
 
 try:
-    from typing import override  # type: ignore[attr-defined]  # ty: ignore[unresolved-import]
+    from typing import override  # type: ignore[attr-defined]  # ty: ignore[missing-module-member]
 except ImportError:
     from typing_extensions import override
 
