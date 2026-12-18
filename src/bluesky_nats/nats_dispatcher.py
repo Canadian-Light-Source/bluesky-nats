@@ -1,12 +1,13 @@
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 from bluesky.run_engine import Dispatcher
 from event_model import DocumentNames
 from nats.aio.client import Client
-from nats.js.api import ConsumerConfig
+from nats.aio.msg import Msg
+from nats.js.api import AckPolicy, ConsumerConfig
 from ormsgpack import unpackb
 
 
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
 
 
 class NATSDispatcher(Dispatcher):
-    def __init__(
+    def __init__(  # noqa: PLR0917
         self,
         subject: str,
         servers: str | list[str] = "nats://localhost:4222",
@@ -23,14 +24,19 @@ class NATSDispatcher(Dispatcher):
         consumer_config: ConsumerConfig | None = None,
         loop: asyncio.AbstractEventLoop | None = None,
         deserializer: Callable = unpackb,
+        *,
+        ordered_consumer: bool | None = None,
         **connect_options: Any,
     ):
         self._subject = subject
         self._stream_name = stream_name
         self._servers = servers if isinstance(servers, list) else [servers]
         self._connect_options = connect_options
+        if isinstance(ordered_consumer, bool):
+            self._ordered_consumer = ordered_consumer
+        else:
+            self._ordered_consumer = consumer_config is None
         self._consumer_config = consumer_config
-
         self._deserializer = deserializer
         self._loop = loop or asyncio.get_event_loop()
         self._nc: Client | None = None
@@ -54,7 +60,11 @@ class NATSDispatcher(Dispatcher):
     async def _setup(self) -> None:
         """Async context setup."""
         await self.connect()
-        await self._subscribe()
+        try:
+            await self._subscribe()
+        except Exception:
+            await self.stop()
+            raise
         self._task = self._loop.create_task(self._poll())
 
     async def connect(self) -> None:
@@ -70,8 +80,15 @@ class NATSDispatcher(Dispatcher):
             subject=self._subject,
             stream=self._stream_name,
             config=self._consumer_config,
-            ordered_consumer=self._consumer_config is None,
+            ordered_consumer=self._ordered_consumer,
         )
+
+    async def _handle_message(self, msg: Msg) -> None:
+        name = msg.subject.split(".")[-1]
+        doc = self._deserializer(msg.data)
+        if name:
+            self._loop.call_soon(self.process, DocumentNames[name], doc)
+        await msg.ack()
 
     async def _poll(self) -> None:
         if self._subscription is None:
@@ -80,14 +97,7 @@ class NATSDispatcher(Dispatcher):
         while True:
             try:
                 msg = await self._subscription.next_msg()
-                try:
-                    name = msg.subject.split(".")[-1]
-                    doc = self._deserializer(msg.data)
-                    if name:
-                        self._loop.call_soon(self.process, DocumentNames[name], doc)
-                    await msg.ack()
-                except Exception as e:  # noqa: BLE001
-                    print(f"Error processing message: {e}")
+                await self._handle_message(msg)
             except asyncio.CancelledError:
                 break
             except TimeoutError:
@@ -154,3 +164,85 @@ class NATSDispatcher(Dispatcher):
     @property
     def closed(self) -> bool:
         return self._closed
+
+
+class NATSOrderedDispatcher(NATSDispatcher):
+    def __init__(  # noqa: PLR0917
+        self,
+        subject: str,
+        servers: str | list[str] = "nats://localhost:4222",
+        stream_name: str | None = "bluesky",
+        consumer_config: ConsumerConfig | None = None,
+        loop: asyncio.AbstractEventLoop | None = None,
+        deserializer: Callable = unpackb,
+        **connect_options: Any,
+    ):
+        super().__init__(
+            subject=subject,
+            servers=servers,
+            stream_name=stream_name,
+            consumer_config=consumer_config,
+            loop=loop,
+            deserializer=deserializer,
+            ordered_consumer=True,
+            **connect_options,
+        )
+
+
+class NATSDurableDispatcher(NATSDispatcher):
+    def __init__(  # noqa: PLR0917
+        self,
+        subject: str,
+        servers: str | list[str] = "nats://localhost:4222",
+        stream_name: str | None = "bluesky",
+        durable_name: str | None = None,
+        consumer_config: ConsumerConfig | None = None,
+        loop: asyncio.AbstractEventLoop | None = None,
+        deserializer: Callable = unpackb,
+        *,
+        ack_sync: bool = False,
+        **connect_options: Any,
+    ):
+        consumer_config = consumer_config or ConsumerConfig()
+        consumer_config = consumer_config.evolve(ack_policy=AckPolicy.EXPLICIT)
+        if durable_name:
+            consumer_config = consumer_config.evolve(durable_name=durable_name)
+        if not consumer_config.durable_name:
+            msg = "A consumer_config with a durable_name is required"
+            raise ValueError(msg)
+        super().__init__(
+            subject=subject,
+            servers=servers,
+            stream_name=stream_name,
+            consumer_config=consumer_config,
+            loop=loop,
+            deserializer=deserializer,
+            **connect_options,
+        )
+        self._ack_sync = ack_sync
+
+    @override
+    async def _subscribe(self) -> None:
+        if self._js is None:
+            msg = "Not connected; call connect() first"
+            raise RuntimeError(msg)
+        if not self._consumer_config or not self._consumer_config.durable_name:
+            # this should never happen because we enforce a durable_name in the constructor
+            raise RuntimeError
+        self._subscription = await self._js.subscribe(
+            subject=self._subject,
+            stream=self._stream_name,
+            durable=self._consumer_config.durable_name,
+            config=self._consumer_config,
+        )
+
+    @override
+    async def _handle_message(self, msg: Msg) -> None:
+        try:
+            name = msg.subject.split(".")[-1]
+            doc = self._deserializer(msg.data)
+            self.process(DocumentNames[name], doc)
+        except Exception:
+            await msg.nak()
+            raise
+        await (msg.ack_sync() if self._ack_sync else msg.ack())

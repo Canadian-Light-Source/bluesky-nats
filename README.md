@@ -110,11 +110,11 @@ Consume subjects and forward documents to a callback:
 ```python
 import asyncio
 
-from bluesky_nats.nats_dispatcher import NATSDispatcher
+from bluesky_nats.nats_dispatcher import NATSOrderedDispatcher
 
 
 async def main() -> None:
-    async with NATSDispatcher(subject="events.>") as dispatcher:
+    async with NATSOrderedDispatcher(subject="events.>") as dispatcher:
         dispatcher.subscribe(print)
         await asyncio.sleep(60)
 
@@ -122,6 +122,44 @@ async def main() -> None:
 if __name__ == "__main__":
     asyncio.run(main())
 ```
+
+`NATSDispatcher` enables ordered consumer mode by default when no
+`consumer_config` is supplied, and disables it when a config is supplied.
+Set `ordered_consumer=True|False` explicitly to override that choice.
+`NATSOrderedDispatcher` always enables ordered consumer mode, including when a
+custom config is provided.
+
+For a durable consumer, use `NATSDurableDispatcher` with a durable name:
+
+```python
+import asyncio
+
+from bluesky_nats.nats_dispatcher import NATSDurableDispatcher
+
+
+async def main() -> None:
+    dispatcher = NATSDurableDispatcher(
+        subject="events.>",
+        durable_name="my-consumer",
+        ack_sync=True,  # Wait for the server to confirm acknowledgements.
+    )
+    dispatcher.ignore_exceptions = False
+    async with dispatcher:
+        dispatcher.subscribe(print)
+        await asyncio.sleep(60)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+The durable name can also be supplied in `consumer_config`; the
+`durable_name` argument takes precedence if both are provided.
+The durable dispatcher processes callbacks before acknowledging and negatively
+acknowledges propagated processing errors for redelivery. Like the Bluesky
+dispatcher, it ignores callback exceptions by default (with a warning); set
+`ignore_exceptions = False` to have callback failures trigger redelivery.
+Callbacks may run more than once, so they should tolerate repeated documents.
 
 ## Configuration
 
